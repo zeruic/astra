@@ -1,0 +1,14 @@
+{
+  // Static site served via Workers Static Assets: no Worker script (no "main").
+  // Cloudflare builds and deploys the public repository on every push to
+  // main (Workers Builds: build command `npm run build`, deploy command
+  // `npx wrangler deploy`), and serves it at the custom domain below.
+  "name": "astra",
+  "compatibility_date": "2026-11-27",
+  "assets": {
+    "directory": "./dist"
+  },
+  "routes": [
+    { "pattern": "astra.zeruic.me", "custom_domain": true }
+  ]
+}

@@ -1,0 +1,97 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+@import 'tailwindcss';
+/* Explicit source registration, one single-level glob per directory.
+   This machine's global gitignore contains a stray `*` (appended by
+   virtualenv), which silently makes Tailwind's automatic detection — and
+   even recursive `**` globs — prune every subdirectory to zero files.
+   Single-level file globs bypass ignore rules. If you add a new directory
+   with Tailwind classes under src/, register it here too. */
+@source "../src/*.{ts,tsx}";
+@source "../src/ui/*.{ts,tsx}";
+@source "../src/state/*.{ts,tsx}";
+
+/* Nocturne design-system tokens, mapped into the Tailwind theme. */
+@theme {
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --color-ground: #0b0d16;
+  --color-surface: #161826;
+  --color-ink: #e9e9ed;
+  --color-accent-100: #f5f4ff;
+  --color-accent-200: #e7e5fe;
+  --color-accent-300: #d2cefd;
+  --color-accent-400: #b5abfc;
+  --color-accent-500: #968ae0;
+  --color-accent: #9184d9;
+  --color-accent-600: #796cbf;
+  --color-accent-700: #5d5294;
+  --color-accent-800: #423a6a;
+  --color-accent-900: #2b2741;
+  --color-neutral-100: #f3f5fe;
+  --color-neutral-200: #e4e7f5;
+  --color-neutral-300: #cfd3e5;
+  --color-neutral-400: #b2b6ca;
+  --color-neutral-500: #9397ab;
+  --color-neutral-600: #75798c;
+  --color-neutral-700: #595d6c;
+  --color-neutral-800: #3f424d;
+  --color-neutral-900: #292b31;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+}
+
+html, body, #root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+/* Device cutout/home-bar insets (0 everywhere they don't exist). The canvas
+   deliberately ignores them and bleeds edge-to-edge; interactive HUD pieces
+   offset themselves by these so nothing hides under the notch or the home
+   indicator. viewport-fit=cover in index.html is what makes them nonzero. */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+/* Safari 26's Liquid Glass heuristic: a fixed inset-0 element is extended
+   edge-to-edge (under the status bar / behind the floating tab bar) ONLY
+   when its background is not fully opaque — the glass chrome needs page
+   pixels to sample. 98% alpha over the identically-colored body composites
+   to the exact same color, so this is free; a plain opaque bg-ground kept
+   the whole app letterboxed inside the safe area on iOS 26. */
+.full-bleed-root {
+  background: rgb(11 13 22 / 0.98);
+}
+
+::selection { background: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+/* Nocturne signature: rules fade out at both ends. */
+.hr-fade {
+  height: 1px;
+  flex: none;
+  background: linear-gradient(to right, transparent, color-mix(in srgb, #e9e9ed 16%, transparent) 32px, color-mix(in srgb, #e9e9ed 16%, transparent) calc(100% - 32px), transparent);
+}
+
+.glass-panel {
+  border: 1px solid var(--color-neutral-900);
+  background: color-mix(in srgb, var(--color-ground) 78%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+@keyframes orbit-spin { to { transform: rotate(360deg); } }
+@keyframes blink-soft { 0%, 58% { opacity: 1; } 70%, 100% { opacity: 0.12; } }
+
+.tabular { font-variant-numeric: tabular-nums; }
