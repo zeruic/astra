@@ -77,7 +77,9 @@ your own agent at the files and take whatever helps. A few highlights:
   (`src/engine/wgsl/debris*.ts`, `src/engine/debris-depth.ts`).
 - **Noise baked in the log domain**, with mipmaps that don't darken it when
   filtered (`src/engine/wgsl/noise-bake.ts`).
-- **A resolution governor driven by GPU timestamps**
+- **A resolution governor that predicts instead of searching.** A
+  two-term cost model fitted from the GPU timings picks the render scale in
+  one step, separately for a still view and a moving one
   (`src/engine/auto-quality.ts`).
 - **Bit-exact regression tests for a real-time renderer**
   (`scripts/regress/`).

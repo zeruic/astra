@@ -9,10 +9,11 @@ import { GpuProfiler } from './gpu-profiler';
 import {
   ADVECTION_SCALE, CRITICAL_RAY_STRETCH, CRUST_FILTER_STRENGTH, DONOR_SUPPORT,
   HISTORY_SEARCH_RADIUS, IDLE_REFRESH_MAX_YAW_STEP, LENS_FIXED_MAX_YAW_STEP, LENS_FIXED_RAY_STRETCH,
-  LENS_FIXED_TRANSMISSION_REJECTION, MATERIAL_STEP_SCALE, MIN_ROCK_HALF_SIZE, MOVING_GPU_BUDGET_MS, MOVING_REFRESH_EIGHTHS,
-  NOISE_FILTER_DISTANCE, NOISE_FILTER_WIDTH, NOISE_LOD_BIAS, PARKED_GPU_BUDGET_MS,
+  LENS_FIXED_TRANSMISSION_REJECTION, MATERIAL_STEP_SCALE, MIN_ROCK_HALF_SIZE, MOVING_REFRESH_EIGHTHS,
+  NOISE_FILTER_DISTANCE, NOISE_FILTER_WIDTH, NOISE_LOD_BIAS,
   PARKED_REFRESH_EIGHTHS, REPAIR_TILE_SIZE, REPROJECTION_ITERATIONS, STABLE_SAMPLING_DISTANCE,
   STABLE_SAMPLING_WIDTH, TRANSMISSION_REJECTION, WORLD_REJECTION_TOLERANCE, ZOOM_RESPONSE,
+  MOVING_WORLD_REJECTION_TOLERANCE,
 } from './tuning';
 /* WebGPU frame graph.
 
@@ -43,7 +44,7 @@ import {
    frames, then goes fully quiescent. */
 
 import { CameraController, type CameraState } from './camera';
-import { AutoScaleGovernor, type QualityWorkload } from './auto-quality';
+import { AutoScaleGovernor, type QualityMemory } from './auto-quality';
 import { horizon, innerHorizon, keplerOmega, materialInnerRadius, realtimeCaptureRadius } from './physics';
 import { buildStaticObserverFrame } from './observer';
 import {
@@ -108,9 +109,6 @@ const halton = (i: number, b: number) => {
   return r;
 };
 const SKY_DEBOUNCE_MS = 150;
-/** Auto-quality evidence horizon: long enough to average vsync quantization,
-    short enough that a gesture's cost change dominates it within ~1 s. */
-const PERF_WINDOW_MS = 1200;
 const DISK_MATERIAL_LIFE = 8;
 const DISK_EPOCH_PERIOD = DISK_MATERIAL_LIFE * 65536;
 // Rock populations draw indirectly: the cull and expansion passes in
@@ -598,8 +596,12 @@ export class BlackHoleRenderer {
   // frame state
   private simW = 8; private simH = 8;
   private resScale = 0.62;
-  private autoScale = 0.62;
-  private qualityGovernor = new AutoScaleGovernor(this.autoScale);
+  private autoScale = 0.61;
+  private qualityGovernor = new AutoScaleGovernor();
+  /** The governor's regime this frame (see frame()). */
+  private qualityMoving = false;
+  /** The governor's last decisions, for the validation report. */
+  private qualityLog: { t: number; scale: number; reason: string; ms?: number; floorMs?: number }[] = [];
   private warmupUntil = 0;
   private rawLastT = 0;
   private lastQualitySubmitted = false;
@@ -671,11 +673,6 @@ export class BlackHoleRenderer {
   private completedFrames = 0;
   private completionDts: number[] = [];
   private lastCompletionT = 0;
-  /* Auto-quality evidence windows: completion timestamps and in-flight-skip
-     timestamps over the last ~1.2 s. These are the controller's only frame
-     signals — see auto-quality.ts for why rAF statistics were retired. */
-  private perfCompletions: number[] = [];
-  private perfSkips: number[] = [];
 
   constructor(canvas: HTMLCanvasElement, params: SimParams) {
     this.canvas = canvas;
@@ -699,8 +696,6 @@ export class BlackHoleRenderer {
     this.completedFrames = 0;
     this.completionDts.length = 0;
     this.lastCompletionT = 0;
-    this.perfCompletions.length = 0;
-    this.perfSkips.length = 0;
     this.onProgress?.(0.02);
     // A recovered device may have the same canvas dimensions, but resources
     // created by the lost device are never reusable by the replacement.
@@ -776,6 +771,13 @@ export class BlackHoleRenderer {
       this.onError?.(`World reprojection shader failed: ${error}`);
     });
     this.gpuProfiler = device.features.has('timestamp-query') ? new GpuProfiler(device) : null;
+    if (this.gpuProfiler) {
+      this.gpuProfiler.onSample = (sample) => {
+        if (sample.eligible) {
+          this.qualityGovernor.observe({ ms: sample.frameMs, scale: sample.scale, moving: sample.moving });
+        }
+      };
+    }
     device.addEventListener('uncapturederror', (event) => {
       const message = event.error.message;
       if (this.validationErrors.includes(message)) return;
@@ -815,8 +817,11 @@ export class BlackHoleRenderer {
     // Pipeline compilation is already excluded at frame entry. Keep only a
     // short first-fill grace period; direct interaction may bypass it.
     const readyAt = performance.now();
-    this.warmupUntil = readyAt + 650;
-    this.resetQualityEvidence(readyAt);
+    // The first frames still build history and bake (the first ones cost
+    // twice what the view will); the governor's first measurements start
+    // after them.
+    this.warmupUntil = readyAt + 600;
+    this.resetQualityEvidence();
     this.ready = true;
     this.onReady?.();
     const loop = (t: number) => {
@@ -1131,6 +1136,7 @@ export class BlackHoleRenderer {
       starCatalog: this.starCatalog?.report(),
       approximateValidation: this.validationAllowApproximate,
       gpu: this.gpuProfiler?.report(),
+      quality: { moving: this.qualityMoving, ...this.qualityGovernor.memory(), log: [...this.qualityLog] },
       errors: [...this.validationErrors],
     };
   }
@@ -1707,10 +1713,18 @@ export class BlackHoleRenderer {
       return;
     }
     const canvasChanged = this.resizeCanvas();
-    const simChanged = this.resizeSim();
-    if (canvasChanged || simChanged) {
-      this.resetQualityEvidence();
+    if (canvasChanged) {
+      this.resetQualityEvidence(true);
+      // A size seen before starts at the scale it settled on.
+      const memory = this.readQualityMemory(this.canvas.width, this.canvas.height);
+      if (memory) {
+        this.qualityGovernor.seed(memory);
+        this.autoScale = this.qualityGovernor.startScale(this.autoScale);
+        if (this.params.quality === 0) this.resScale = this.autoScale;
+      }
     }
+    const simChanged = this.resizeSim();
+    if (!canvasChanged && simChanged) this.resetQualityEvidence();
   }
 
   /** Canvas-resolution state: swapchain size. */
@@ -1887,22 +1901,6 @@ export class BlackHoleRenderer {
       && previous.pitch === camera.pitch && previous.dist === camera.dist
       && previous.lookYaw === camera.lookYaw && previous.lookPitch === camera.lookPitch
       && Math.abs(camera.yaw - previous.yaw) <= LENS_FIXED_MAX_YAW_STEP;
-  }
-
-  /** How the camera moved since the last rendered frame, for the render-scale
-      governor: 'idle' (parked or a slow orbit, the idle-refresh regime),
-      'slow' (an orbit that still keeps the lens map fixed) or 'free'
-      (anything that moves the lens map on screen). */
-  private cameraStepKind(camera: CameraState): 'idle' | 'slow' | 'free' {
-    const previous = this.historyCamera;
-    if (!previous) return 'idle';
-    if (previous.pitch !== camera.pitch || previous.dist !== camera.dist
-      || previous.lookYaw !== camera.lookYaw || previous.lookPitch !== camera.lookPitch) {
-      return 'free';
-    }
-    const step = Math.abs(camera.yaw - previous.yaw);
-    if (step <= IDLE_REFRESH_MAX_YAW_STEP) return 'idle';
-    return step <= LENS_FIXED_MAX_YAW_STEP ? 'slow' : 'free';
   }
 
   /** Per-pixel refresh needs temporal history; exact frames (TAA off,
@@ -2819,16 +2817,35 @@ export class BlackHoleRenderer {
     ] }));
   }
 
-  /** Rebase the auto-scale controller: cooldowns restart and the evidence
-      windows empty, because pending measurements describe a cost regime
-      (scale, targets, cap or parameters) that no longer exists. */
-  private resetQualityEvidence(now = performance.now()): void {
+  /** The governor forgets what it measured: pending measurements describe a
+      cost regime (targets, cap or parameters) that no longer exists. */
+  private resetQualityEvidence(canvasChanged = false): void {
     this.gpuProfiler?.reset();
-    this.qualityGovernor.reset(now);
-    this.perfCompletions.length = 0;
-    this.perfSkips.length = 0;
+    this.qualityGovernor.reset(canvasChanged);
     this.completionDts.length = 0;
     this.lastCompletionT = 0;
+  }
+
+  /* What the governor learned is kept per canvas size in localStorage, so a
+     second visit starts at the scale the first one settled on. Browser
+     storage may be missing or refuse; then every visit starts fresh. */
+  private static readonly QUALITY_MEMORY_KEY = 'astra.autoQuality.v1';
+  private readQualityMemory(w: number, h: number): QualityMemory | undefined {
+    try {
+      const all = JSON.parse(localStorage.getItem(BlackHoleRenderer.QUALITY_MEMORY_KEY) ?? '{}');
+      return all?.[`${w}x${h}`] ?? undefined;
+    } catch { return undefined; }
+  }
+  private writeQualityMemory(): void {
+    try {
+      const key = `${this.canvas.width}x${this.canvas.height}`;
+      const all = JSON.parse(localStorage.getItem(BlackHoleRenderer.QUALITY_MEMORY_KEY) ?? '{}') ?? {};
+      all[key] = { ...this.qualityGovernor.memory(), at: Date.now() };
+      // Keep the eight most recent sizes.
+      const keys = Object.keys(all).sort((a, b) => (all[b].at ?? 0) - (all[a].at ?? 0));
+      for (const old of keys.slice(8)) delete all[old];
+      localStorage.setItem(BlackHoleRenderer.QUALITY_MEMORY_KEY, JSON.stringify(all));
+    } catch { /* storage unavailable */ }
   }
 
   private frame(t: number) {
@@ -2881,12 +2898,7 @@ export class BlackHoleRenderer {
       // accepted frame integrates the full elapsed simulation time. The
       // skip stream doubles as the controller's GPU-bound signature.
       this.lastQualitySubmitted = false;
-      const nowSkip = performance.now();
-      this.perfSkips.push(nowSkip);
-      while (this.perfSkips.length && nowSkip - this.perfSkips[0]! > PERF_WINDOW_MS) {
-        this.perfSkips.shift();
-      }
-      this.emitStats(nowSkip);
+      this.emitStats(performance.now());
       return;
     }
     const cap = this.captureActive ? 0 : P.fpsCap;
@@ -3011,90 +3023,36 @@ export class BlackHoleRenderer {
       clampK = 0;
     }
     let runShade = runGeo || this.shadeDirty || this.skyDirty;
-    // Workload taxonomy: every submitted march frame costs the same — a
-    // material-only "shade" frame re-marches the whole frame (runGeo only
-    // steers accumulation bookkeeping). A separate shade-only class used to
-    // be timing-INELIGIBLE, which starved the governor in
-    // the always-animating default state: stableMs never accrued, upward
-    // probes never fired, and auto scale stayed wherever the last gesture
-    // (or load thrash) crashed it even with fps pinned at the cap. One
-    // class, full evidence; idle remains for accumulation/no-submit frames.
-    let workload: QualityWorkload = clampK === 0
-      ? 'idle'
-      : runShade
-      ? 'full-trace'
-      : 'idle';
-    // "Interactive" must mean the USER is driving: pointer/wheel activity,
-    // or a pose JUMP (preset flight, reset — many px/frame). Auto-orbit
-    // drift also changes the pose every frame, but at ~0.3-0.6 px/frame; if
-    // it counts as interaction the governor treats the default idle state
-    // as a never-ending gesture and every upward path stays blocked — auto
-    // scale then sits wherever startup left it, forever, at a pinned cap.
-    const qualityInteractive = this.camera.isUserActive(t)
-      || (poseChanged && runGeo && motionPx > 2);
-    // Evidence windows only describe a continuous march stream; idle and
-    // accumulation frames have alien costs (exact full-quadrature) and gaps.
-    if (workload !== 'full-trace') {
-      this.perfCompletions.length = 0;
-      this.perfSkips.length = 0;
-    }
-    while (this.perfCompletions.length && t - this.perfCompletions[0]! > PERF_WINDOW_MS) {
-      this.perfCompletions.shift();
-    }
-    while (this.perfSkips.length && t - this.perfSkips[0]! > PERF_WINDOW_MS) {
-      this.perfSkips.shift();
-    }
-    const completedCount = this.perfCompletions.length;
-    let completedFps = 0;
-    let gpuFrameMs = 0;
-    if (completedCount >= 2) {
-      const span = t - this.perfCompletions[0]!;
-      if (span > 50) completedFps = ((completedCount - 1) * 1000) / span;
-      // Cost from the most recent completions only: after an opportunistic
-      // upscale the window still holds cheap old-scale intervals, and a
-      // whole-window median would under-measure the new cost and land the
-      // corrective step high.
-      const intervals: number[] = [];
-      for (let i = Math.max(1, completedCount - 10); i < completedCount; i++) {
-        intervals.push(this.perfCompletions[i]! - this.perfCompletions[i - 1]!);
-      }
-      intervals.sort((a, b) => a - b);
-      gpuFrameMs = intervals[intervals.length >> 1] ?? 0;
-    }
-    const cameraStep = this.cameraStepKind(cameraState);
+    // The governor's two regimes: MOVING while the user's input moves the
+    // camera (a drag, a pinch, the wheel, the coast after a release; a
+    // pointer held still mid-drag stays moving), IDLE otherwise, auto-orbit
+    // included. The user's input decides, not the camera's speed, so an
+    // orbit at a changing speed stays one regime.
+    const userMotion = this.camera.takeUserMotion();
+    this.qualityMoving = userMotion || (this.qualityMoving && this.camera.held);
     const qualityDecision = this.qualityGovernor.tick({
       now: t,
       scale: this.resScale,
       fpsCap: P.fpsCap,
-      enabled: P.quality === 0 && !this.captureActive,
-      // Startup allocation is ignored, but a real gesture should still get
-      // immediate deadline protection during this short grace window.
-      allowChanges: t > this.warmupUntil || qualityInteractive,
-      streaming: workload === 'full-trace',
-      interactive: qualityInteractive,
-      calm: cameraStep === 'idle',
-      heavy: cameraStep === 'free',
-      completedFps,
-      completedCount,
-      gpuFrameMs,
-      gpuBudgetMs: this.gpuProfiler
-        ? (poseChanged ? MOVING_GPU_BUDGET_MS : PARKED_GPU_BUDGET_MS) : undefined,
-      timestampMs: this.gpuProfiler?.budgetSample(poseChanged, this.resScale),
-      skipsPerSec: this.perfSkips.length / (PERF_WINDOW_MS / 1000),
+      enabled: P.quality === 0 && !this.captureActive && t > this.warmupUntil
+        && this.validationMode === 'off',
+      moving: this.qualityMoving,
     });
     if (qualityDecision.changed) {
+      this.qualityLog.push({
+        t: Math.round(t), scale: qualityDecision.scale, reason: qualityDecision.reason,
+        ms: qualityDecision.basis?.ms, floorMs: qualityDecision.basis?.floorMs,
+      });
+      if (this.qualityLog.length > 64) this.qualityLog.shift();
       this.autoScale = qualityDecision.scale;
       this.resScale = qualityDecision.scale;
-      // Pending completion/skip evidence measured the outgoing scale.
-      this.perfCompletions.length = 0;
-      this.perfSkips.length = 0;
+      this.writeQualityMemory();
       if (this.resizeSim(true)) {
         // The new targets are empty; this frame turns exact (clampK 0) and
         // marches every pixel, so a resize needs no separate bootstrap trace.
         // Only the resolved image is carried over (see resizeSim).
         runGeo = true;
         runShade = true;
-        workload = 'full-trace';
         alpha = 1;
         clampK = 0;
       }
@@ -3138,7 +3096,9 @@ export class BlackHoleRenderer {
 
     const enc = dev.createCommandEncoder();
     this.temporalMaterial?.resetCounters();
-    this.gpuProfiler?.begin(poseChanged, this.resScale, clampK !== 0 && !this.captureActive);
+    // Exact frames trace every pixel: never evidence of a regular frame's cost.
+    const qualityEvidence = clampK !== 0 && !this.captureActive;
+    this.gpuProfiler?.begin(this.qualityMoving, this.resScale, qualityEvidence);
     const tsw = (name: string) => this.gpuProfiler?.stamp(name);
     // Integrated window starlight: resolved stars plus the combined light of
     // the unresolved ones, whenever there are stars at all.
@@ -3438,7 +3398,8 @@ export class BlackHoleRenderer {
           floats.set([
             poseChanged ? motionPx : 0, animating ? simDt * P.diskSpeed * 4.5 : 0,
             P.spin, P.charge * P.charge,
-            P.diskOut, ADVECTION_SCALE, HISTORY_SEARCH_RADIUS, WORLD_REJECTION_TOLERANCE,
+            P.diskOut, ADVECTION_SCALE, HISTORY_SEARCH_RADIUS,
+            this.qualityMoving ? MOVING_WORLD_REJECTION_TOLERANCE : WORLD_REJECTION_TOLERANCE,
             lensFixed ? LENS_FIXED_TRANSMISSION_REJECTION : TRANSMISSION_REJECTION,
             // The stretch threshold as an angle between neighbouring rays.
             criticalStretch * 2 * tanHF / this.simH,
@@ -3705,14 +3666,23 @@ export class BlackHoleRenderer {
     // finished, and the in-flight counter is what caps queue depth above.
     this.framesInFlight++;
     const completionGen = this.startGen;
+    const submittedAt = performance.now();
+    const sampleScale = this.resScale, sampleMoving = this.qualityMoving;
     void queue.onSubmittedWorkDone().then(() => {
       if (this.startGen !== completionGen) return;
       this.framesInFlight = Math.max(0, this.framesInFlight - 1);
       const now = performance.now();
+      // Without timestamp queries (Safari), the governor reads the GPU time
+      // of a frame as the time from when the GPU could start it (its submit,
+      // or the previous frame's completion if that came later) to its
+      // completion: the GPU time plus the completion callback's delay.
+      if (!this.gpuProfiler && qualityEvidence) {
+        const start = Math.max(submittedAt, this.lastCompletionT);
+        this.qualityGovernor.observe({ ms: now - start, scale: sampleScale, moving: sampleMoving });
+      }
       if (this.lastCompletionT) this.completionDts.push(now - this.lastCompletionT);
       this.lastCompletionT = now;
       this.completedFrames++;
-      this.perfCompletions.push(now);
     });
     this.lastQualitySubmitted = true;
 

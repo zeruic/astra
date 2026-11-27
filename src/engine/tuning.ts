@@ -49,6 +49,19 @@ export const ADVECTION_SCALE = 1;
 export const HISTORY_SEARCH_RADIUS = 4;
 /** World-point rejection tolerance of the reprojection. */
 export const WORLD_REJECTION_TOLERANCE = 0.04;
+/** The same while the user moves the camera (a drag, a pinch, the wheel and
+    the coast after them; the auto-scale governor's MOVING regime). Of the
+    470,000 pixels a drag frame re-traced at 3024×1890 scale 0.4, 73% failed
+    this test: the estimate of the point a pixel sees, moved with its
+    neighbour, misses in the medium, whose representative depth jumps between
+    neighbours; a wider or longer search did not help (343,000 to 300,000).
+    Measured 2026-11-27, scale 0.33 on 3024×1890, a frame's GPU time at 0.04
+    → 0.16: orbit 0.02 rad/frame 14.6 → 12.6 ms, 0.05 rad 18.4 → 14.7, orbit
+    with pitch 23.3 → 21.2, pan 13.9 → 12.3; zoom re-traces every pixel
+    either way. PSNR against converged stills (quality.mjs, 960×540): orbit
+    −0.06 dB, fast orbit −0.48, pan −1.02, pitch −0.59. Idle frames keep the
+    strict test. */
+export const MOVING_WORLD_REJECTION_TOLERANCE = 0.16;
 /** Transmission difference that rejects a history sample. */
 export const TRANSMISSION_REJECTION = 0.15;
 /** The same while the lens map is fixed on screen. Saves about 0.5 ms a
@@ -63,9 +76,3 @@ export const REPROJECTION_ITERATIONS = 1;
 /* ——— debris ——— */
 /** Minimum projected rock half-size (px). */
 export const MIN_ROCK_HALF_SIZE = 0.85;
-
-/* ——— auto quality ——— */
-/** GPU time budget (ms) per parked frame for the auto-scale governor. */
-export const PARKED_GPU_BUDGET_MS = 14;
-/** GPU time budget (ms) per moving frame for the auto-scale governor. */
-export const MOVING_GPU_BUDGET_MS = 16;

@@ -1,8 +1,10 @@
 export interface GpuSample {
   frameMs: number;
   passes: Record<string, number>;
+  /** The render-scale governor's regime when the frame was rendered. */
   moving: boolean;
   scale: number;
+  /** A regular frame (not exact, not a capture): evidence for the governor. */
   eligible: boolean;
 }
 
@@ -13,8 +15,11 @@ export interface GpuSample {
 export class GpuProfiler {
   private query: GPUQuerySet;
   private resolve: GPUBuffer;
-  private read: GPUBuffer;
-  private busy = false;
+  /** Readback buffers, so a frame can be measured while earlier ones still
+      map: with one, every other frame went unmeasured. */
+  private reads: GPUBuffer[];
+  private busy: boolean[];
+  private slot = -1;
   private active = false;
   private labels: string[] = [];
   private generation = 0;
@@ -22,17 +27,22 @@ export class GpuProfiler {
   private moving = false;
   private scale = 1;
   private eligible = true;
+  /** Called with every frame measured (bake frames excluded). */
+  onSample: ((sample: GpuSample) => void) | undefined;
   constructor(device: GPUDevice) {
     this.query = device.createQuerySet({ type: 'timestamp', count: 128 });
     this.resolve = device.createBuffer({
       size: 1024,
       usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
     });
-    this.read = device.createBuffer({ size: 1024, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    this.reads = [0, 1, 2].map(() =>
+      device.createBuffer({ size: 1024, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
+    this.busy = this.reads.map(() => false);
   }
   reset() { this.generation++; this.samples = []; }
   begin(moving: boolean, scale: number, eligible = true) {
-    this.active = !this.busy;
+    this.slot = this.busy.indexOf(false);
+    this.active = this.slot >= 0;
     this.labels = [];
     this.moving = moving;
     this.scale = scale;
@@ -48,13 +58,14 @@ export class GpuProfiler {
     if (!this.active || !this.labels.length) return;
     const labels = [...this.labels], generation = this.generation;
     const moving = this.moving, scale = this.scale, eligible = this.eligible;
+    const slot = this.slot, read = this.reads[slot]!;
     encoder.resolveQuerySet(this.query, 0, labels.length * 2, this.resolve, 0);
-    encoder.copyBufferToBuffer(this.resolve, 0, this.read, 0, labels.length * 16);
-    this.busy = true;
+    encoder.copyBufferToBuffer(this.resolve, 0, read, 0, labels.length * 16);
+    this.busy[slot] = true;
     this.active = false;
     return () => {
-      void this.read.mapAsync(GPUMapMode.READ).then(() => {
-        const values = new BigUint64Array(this.read.getMappedRange());
+      void read.mapAsync(GPUMapMode.READ).then(() => {
+        const values = new BigUint64Array(read.getMappedRange());
         const passes: Record<string, number> = {};
         let first: bigint | null = null, last = 0n;
         labels.forEach((label, i) => {
@@ -66,17 +77,19 @@ export class GpuProfiler {
           if (b > last) last = b;
           passes[label] = Number(b - a) / 1e6;
         });
-        this.read.unmap();
+        read.unmap();
         const frameMs = first === null ? 0 : Number(last - first) / 1e6;
         if (generation === this.generation && frameMs > 0 && frameMs < 1000) {
           // Bake frames are startup/parameter work, never governor evidence.
           if (!('sky' in passes) && !('star-catalogue-build' in passes)) {
-            this.samples.push({ frameMs, passes, moving, scale, eligible });
+            const sample = { frameMs, passes, moving, scale, eligible };
+            this.samples.push(sample);
             if (this.samples.length > 180) this.samples.shift();
+            this.onSample?.(sample);
           }
         }
-        this.busy = false;
-      }, () => { this.busy = false; });
+        this.busy[slot] = false;
+      }, () => { this.busy[slot] = false; });
     };
   }
   report() {
@@ -92,15 +105,9 @@ export class GpuProfiler {
       samples: [...samples],
     };
   }
-  budgetSample(moving: boolean, scale: number) {
-    const samples = this.samples
-      .filter(s => s.eligible && s.moving === moving && s.scale === scale)
-      .slice(-16);
-    if (samples.length < 8) return 0;
-    return samples.map(s => s.frameMs).sort((a, b) => a - b)[samples.length >> 1]!;
-  }
   dispose() {
     this.generation++;
-    this.query.destroy(); this.resolve.destroy(); this.read.destroy();
+    this.query.destroy(); this.resolve.destroy();
+    for (const read of this.reads) read.destroy();
   }
 }

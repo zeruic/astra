@@ -22,6 +22,10 @@ export class CameraController {
   /** current pointer gesture is a head-look (pan), not an orbit drag */
   private looking = false;
   private lastInputAt = -Infinity;
+  /** The user's input (or the coast and re-centring that follow it) moved
+      the camera since takeUserMotion() was last called. Auto-orbit and jumps
+      to a preset view are not user motion. */
+  private userMotion = false;
 
   private ptrs = new Map<number, { x: number; y: number }>();
   private ac = new AbortController();
@@ -51,6 +55,7 @@ export class CameraController {
           const d0 = Math.hypot(prev.x - other[1].x, prev.y - other[1].y);
           const d1 = Math.hypot(e.clientX - other[1].x, e.clientY - other[1].y);
           if (d0 > 0) this.dist = Math.max(3.4, Math.min(70, this.dist * d0 / d1));
+          this.userMotion = true;
           // two-finger pan = head look (centroid drift)
           const k = this.fov * 0.00005;
           this.lookYaw -= (e.clientX - prev.x) * 0.5 * k;
@@ -60,6 +65,7 @@ export class CameraController {
           this.looking = true;
         }
       } else if (e.shiftKey) {
+        this.userMotion = true;
         const k = this.fov * 0.00005;
         this.lookYaw -= (e.clientX - prev.x) * k;
         this.lookPitch += (e.clientY - prev.y) * k;
@@ -68,6 +74,7 @@ export class CameraController {
         this.looking = true;
       } else {
         const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+        if (dx || dy) this.userMotion = true;
         this.orbitBy(-dx * 0.005, dy * 0.005);
         this.velYaw = -dx * 0.005;
         this.velPitch = dy * 0.005;
@@ -87,6 +94,7 @@ export class CameraController {
       e.preventDefault();
       // zooming doesn't touch the orbit
       this.dist = Math.max(3.4, Math.min(70, this.dist * Math.exp(e.deltaY * 0.0012)));
+      this.userMotion = true;
       this.lastInputAt = performance.now();
       this.onInteract?.();
     }, { passive: false, signal });
@@ -156,6 +164,18 @@ export class CameraController {
     return this.ptrs.size > 0 || now - this.lastInputAt < lingerMs;
   }
 
+  /** Whether the user moved the camera since the last call (see userMotion). */
+  takeUserMotion(): boolean {
+    const moved = this.userMotion;
+    this.userMotion = false;
+    return moved;
+  }
+
+  /** A pointer is down on the view. */
+  get held(): boolean {
+    return this.ptrs.size > 0;
+  }
+
   /** Advance auto-orbit, inertia, and homing. */
   update(dt: number, autoOrbit: boolean): void {
     // auto-orbit pauses only while an orbit drag is actively held, and
@@ -165,7 +185,12 @@ export class CameraController {
     if (this.velYaw || this.velPitch) {
       // coast while no pointer is down (or during a pan, which must not stop
       // the orbit); dt-scaled so it is rate-independent
-      if (this.ptrs.size === 0 || this.looking) this.orbitBy(this.velYaw * dt * 60, this.velPitch * dt * 60);
+      if (this.ptrs.size === 0 || this.looking) {
+        this.orbitBy(this.velYaw * dt * 60, this.velPitch * dt * 60);
+        // The tail of a coast moves less than auto-orbit does (0.0005 a
+        // frame); it no longer counts as the user's motion.
+        if (Math.max(Math.abs(this.velYaw), Math.abs(this.velPitch)) > 0.001) this.userMotion = true;
+      }
       const d = Math.pow(0.90, dt * 60);
       this.velYaw *= d;
       this.velPitch *= d;
@@ -174,6 +199,7 @@ export class CameraController {
       }
     }
     if (this.homing) {
+      this.userMotion = true;
       this.lookYaw *= 0.82;
       this.lookPitch *= 0.82;
       if (Math.abs(this.lookYaw) < 0.0008 && Math.abs(this.lookPitch) < 0.0008) {
