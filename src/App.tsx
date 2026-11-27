@@ -92,7 +92,7 @@ export default function App() {
   return (
     <div className="full-bleed-root fixed inset-0 text-ink">
       <SimView />
-      <TitleBlock mobile={mobile} />
+      <TitleBlock mode={mode} />
       {mobile && (
         <FullscreenButton mode={mode as 'portrait' | 'landscape'} panelOpen={panelOpen} />
       )}

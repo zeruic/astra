@@ -1,13 +1,11 @@
 import { useRef } from 'react';
-import { Aperture, Atom, Planet, ShootingStar, Spiral, X } from '@phosphor-icons/react';
+import { Aperture, Atom, GithubLogo, Planet, ShootingStar, Spiral, X } from '@phosphor-icons/react';
 import { ParamSlider, Section, TogglePill } from './controls';
 import { useSim, useVolatile, type SecOpen } from '../state/store';
 import { PRESETS, activePreset } from '../engine/presets';
 import { horizon, innerHorizon, maxChargeFor, maxSpinFor, sci } from '../engine/physics';
 import { engineRef } from './engineRef';
-
-/** Where the source of the running page is published. */
-const SOURCE_URL = 'https://github.com/zeruic/astra';
+import { SOURCE_URL } from './HUD';
 
 const SECTIONS = [
   { id: 'presets', label: 'Presets' },
@@ -284,8 +282,9 @@ export function ControlPanel(props: { mode: 'desktop' | 'portrait' | 'landscape'
             href={SOURCE_URL}
             target="_blank"
             rel="noreferrer"
-            className="self-start rounded-md px-1 py-1 text-[10.5px] text-neutral-500 hover:text-accent"
+            className="flex items-center gap-1.5 self-start rounded-md px-1 py-1 text-[10.5px] text-neutral-500 hover:text-accent"
           >
+            <GithubLogo size={13} weight="fill" />
             Source code · GPL-3.0
           </a>
         </Section>

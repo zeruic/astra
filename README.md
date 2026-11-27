@@ -1,111 +1,138 @@
-# Astra · black hole observatory
+# Astra
 
-A real-time WebGPU renderer of a rotating, charged (Kerr–Newman) black hole
-with a volumetric accretion disk, a field of orbiting rocks and a lensed
-star field. Live at **<https://astra.zeruic.me>**.
+<p align="center">
+  <a href="https://astra.zeruic.me"><img src="media/astra.gif" alt="A spinning black hole with a glowing, lensed accretion disk, rendered in real time" width="640"></a>
+</p>
 
-Every pixel is a photon traced backwards through the curved spacetime. The
-disk is integrated along the bent ray, so it is lensed, Doppler-beamed and
-redshifted by construction. With the maximal extension switched on, rays
-that cross the horizon are continued through the interior: past the inner
-horizon, through the ring, and out into the other universe and the
-antiverse that the eternal solution contains.
+<p align="center">
+  <b>A black hole you can fly around, rendered in real time in your browser, on your laptop or your phone.</b><br>
+  <a href="https://astra.zeruic.me">astra.zeruic.me</a>
+</p>
 
-The code was written with AI coding agents. The names and the comments
-are kept as they were written, reasons and measurements included: if a
-technique here is useful to you, point your own agent at the files named
-below.
+## Why this exists
 
-## Run it
+Black holes have fascinated me for as long as I've known they exist.
+*Interstellar* threw an enormous amount of compute at its pictures of
+Gargantua, and I kept wondering whether we could get close to that level
+of visual fidelity, something genuinely stunning, and have it run in real
+time in a browser on whatever device you have.
+
+That's how Astra started. It's an experiment in how far modern AI coding
+agents and modern hardware, phone and laptop alike, can carry a project
+like this: how far mobile graphics can be stretched, and how well the
+agents can optimize for it. I know very little graphics programming; most
+of the code here was written by AI agents.
+
+## What you're looking at
+
+Every pixel is a ray of light traced backwards through the curved spacetime
+around a spinning, charged (Kerr–Newman) black hole. The glowing disk is
+integrated along that bent path, so the lensing, the brighter side that's
+rushing towards you and the reddening near the horizon aren't painted on.
+They come out of the physics.
+
+Switch on the maximal extension and the rays that fall in don't stop at
+the horizon. They carry on through the inner horizon, past the ring
+singularity and out into another universe, all the way to the antiverse.
+
+Around that there's a field of rocks tumbling through the smoke, and a star
+field that stays sharp while it's being lensed.
+
+It's built to look right rather than to be a simulation: the disk is
+procedural with approximate thermal emission, and the interior is the
+idealised eternal solution, which a real collapsing star wouldn't produce.
+
+## Try it
+
+Open **[astra.zeruic.me](https://astra.zeruic.me)** in a browser with
+WebGPU (recent Chrome, Edge or Safari).
+
+Drag to orbit, Shift-drag (or two fingers) to look around, scroll or pinch
+to zoom, double-click to reset. The presets and every other knob live in
+the panel, and the camera button saves photos and video clips of what's on
+screen.
+
+## For the curious, and their agents
+
+The comments in this code explain why it is the way it is, often with the
+measurements that decided it. If a technique here is useful to you, point
+your own agent at the files and take whatever helps. A few highlights:
+
+- **Tracing only a fraction of the pixels.** One pixel in eight is traced
+  each frame (one in 32 when the view is still). The rest reuse last
+  frame's result by working out where on screen their bit of disk used to
+  be (`src/engine/wgsl/material-reproject.ts`).
+- **Fixing what reuse gets wrong, in the same frame.** Pixels whose history
+  can't be trusted go into a GPU queue and are traced exactly before the
+  frame is shown (`src/engine/repair-queue.ts`, `ordered-repairs.ts`).
+- **Through the horizons without coordinate trouble.** Captured rays switch
+  to a Carter-separated integrator in Mino time, which never steps through
+  a singular chart (`src/engine/wgsl/extension.ts`).
+- **Stars that don't shimmer under lensing.** Star directions stay
+  consistent from frame to frame and are drawn at native resolution, and
+  the light of the stars too small to see is integrated over each pixel's
+  lensed footprint (`src/engine/stable-star-field.ts`, `star-catalog.ts`).
+- **Solid rocks inside a glowing fog.** Rocks are drawn into three depth
+  layers and blended with the medium in front of each
+  (`src/engine/wgsl/debris*.ts`, `src/engine/debris-depth.ts`).
+- **Noise baked in the log domain**, with mipmaps that don't darken it when
+  filtered (`src/engine/wgsl/noise-bake.ts`).
+- **A resolution governor driven by GPU timestamps**
+  (`src/engine/auto-quality.ts`).
+- **Bit-exact regression tests for a real-time renderer**
+  (`scripts/regress/`).
+
+### Where to start reading
+
+| File | What's in it |
+|---|---|
+| `src/engine/renderer.ts` | Device setup, pipelines, and `frame()`, which is the whole frame graph. Start here. |
+| `src/engine/tuning.ts` | Every fixed tuning number, named and explained. |
+| `src/engine/wgsl/geodesic.ts`, `inline-volume.ts` | The ray tracer, and the march through the disk along each ray. |
+| `src/engine/wgsl/disk-medium.ts` | The disk itself. |
+| `src/engine/wgsl/extension.ts` | The journey through the interior. |
+| `src/engine/wgsl/material-reproject.ts`, `src/engine/temporal-material.ts` | Reusing last frame, and deciding which pixels must be traced again. |
+| `src/engine/repair-queue.ts`, `ordered-repairs.ts` | The queue of pixels to trace exactly. |
+| `src/engine/wgsl/debris*.ts`, `src/engine/debris-depth.ts` | The rocks. |
+| `src/engine/stable-star-field.ts`, `star-catalog.ts`, `wgsl/post.ts` | Stars, temporal antialiasing, bloom and the final image. |
+| `src/engine/auto-quality.ts`, `gpu-profiler.ts` | The resolution governor and the GPU timings it reads. |
+| `src/engine/observer.ts`, `physics.ts` | Coordinates, units, the camera's frame, and the analytic Kerr–Newman quantities. |
+| [`scripts/regress/README.md`](scripts/regress/README.md) | The regression, timing and quality tools. |
+
+Some comments mention files under `docs/`. Those are the development log
+and design notes from the private working repository, and aren't part of
+this release.
+
+## Run it locally
 
 ```sh
 npm install
 npm run dev        # http://localhost:5199
-npm run build      # type check and production build into dist/
+npm run build      # type check and build into dist/
 ```
 
-The site is `dist/` served as static files. `wrangler.jsonc` is the
-configuration of the hosted copy (Cloudflare Workers static assets).
-
-It needs a browser with WebGPU and a secure context (`https://`, or
-`http://localhost` on the machine that serves it). For a phone on the same
+You'll need a WebGPU browser and a secure context (`https://`, or
+`http://localhost` on the same machine). To try it on a phone on your
 network, `npm run dev:https` sets up a local certificate authority and
-prints the addresses to open; read the notes it prints before trusting it.
-
-## Controls
-
-Drag to orbit · Shift-drag (or two fingers) to look around · scroll or pinch
-to zoom · double-click to reset the view. Everything else is in the
-parameters panel; the camera button takes photographs and records clips at
-the size of the view. Settings persist in the browser.
-
-## Where to read
-
-| Read | For |
-|---|---|
-| `src/engine/renderer.ts` | Device setup, targets, pipelines, and `frame()`, which is the whole frame graph. Start here. |
-| `src/engine/tuning.ts` | Every fixed tuning number, named and commented. |
-| `src/engine/wgsl/geodesic.ts`, `inline-volume.ts` | The tracer and the march: per ray, the geodesic integration and the substeps of the disk medium inside each chord. |
-| `src/engine/wgsl/extension.ts` | The interior continuation through both horizons. |
-| `src/engine/wgsl/material-reproject.ts`, `src/engine/temporal-material.ts` | Reprojection of the medium history, and the choice of pixels that must be re-traced. |
-| `src/engine/repair-queue.ts`, `ordered-repairs.ts` | The GPU queue of pixels to re-trace exactly. |
-| `src/engine/wgsl/debris*.ts`, `src/engine/debris-depth.ts` | The rocks. |
-| `src/engine/stable-star-field.ts`, `star-catalog.ts`, `wgsl/post.ts` | Stars, temporal resolve, bloom and the final composite. |
-| `src/engine/auto-quality.ts`, `gpu-profiler.ts` | The render-scale governor and the GPU timestamps it reads. |
-| `src/engine/observer.ts`, `physics.ts` | Coordinates, units, the observer frame and the analytic Kerr–Newman quantities. |
-| [`scripts/regress/README.md`](scripts/regress/README.md) | The regression, timing and quality tools. |
-
-Some comments point at files under `docs/` (a development log and design
-notes). Those are working records of the development repository and are
-not part of this release.
-
-## Techniques that may be worth taking
-
-- **Tracing a fraction of the pixels.** One eighth of the pixels are traced
-  per frame (1/32 while idle). The rest carry last frame's medium, found by
-  solving where each pixel's scattering point was on screen
-  (`src/engine/wgsl/material-reproject.ts`).
-- **An exact repair queue.** Pixels whose history cannot be trusted are
-  queued on the GPU, sorted into tiles and re-traced exactly in the same
-  frame (`src/engine/repair-queue.ts`, `ordered-repairs.ts`).
-- **The interior of a Kerr–Newman black hole without coordinate trouble.**
-  Captured rays are handed to a Carter-separated integrator in Mino time
-  that never integrates through a singular chart
-  (`src/engine/wgsl/extension.ts`).
-- **Stars that do not shimmer under lensing.** Star directions are kept
-  consistent between frames and drawn analytically at native resolution;
-  unresolved starlight is integrated over the lensed footprint
-  (`src/engine/stable-star-field.ts`, `star-catalog.ts`).
-- **Opaque rocks inside a volume.** Rocks are rasterised into three depth
-  layers and composed with the medium in front of each
-  (`src/engine/wgsl/debris*.ts`, `src/engine/debris-depth.ts`).
-- **Procedural noise baked in the log domain**, with second-moment mips so
-  that filtering does not darken it (`src/engine/wgsl/noise-bake.ts`).
-- **A render-scale governor driven by GPU timestamps**
-  (`src/engine/auto-quality.ts`).
-- **A bit-exact regression harness for a real-time renderer**
-  (`scripts/regress/`).
-
-What this is not: a simulation of an accretion flow. The disk is a
-procedural medium with approximate thermal emission, and the interior is
-the eternal analytic solution, which a real collapse would not produce.
+prints the addresses to open; read what it prints before trusting it. The
+hosted copy is `dist/` served as static files on Cloudflare
+(`wrangler.jsonc`).
 
 ## Licence and credits
 
-The application is distributed under the **GNU General Public License,
-version 3** ([`LICENSE`](LICENSE)), because the disk medium is adapted from
-[NPGS](https://github.com/baopinshui/NPGS) by baopinshui, which is under
-that licence. The adapted code is in two files, marked at the top:
-`src/engine/wgsl/disk-medium.ts` and `src/engine/wgsl/noise-bake.ts`. NPGS
-was also the reference for the feature list of the maximal extension.
+The look of the disk is adapted from [NPGS](https://github.com/baopinshui/NPGS)
+by baopinshui, which is licensed under the GPL, so Astra as a whole is
+**GPL-3.0** ([`LICENSE`](LICENSE)). The adapted code lives in two files,
+marked at the top: `src/engine/wgsl/disk-medium.ts` and
+`src/engine/wgsl/noise-bake.ts`. NPGS was also the inspiration for the list
+of things the maximal extension shows.
 
-Every other file is additionally offered under the **MIT licence**
-([`LICENSE-MIT`](LICENSE-MIT)) and can be taken on its own.
+Everything else is also available under the **MIT licence**
+([`LICENSE-MIT`](LICENSE-MIT)), so you can lift any other file on its own.
 
 Smaller pieces: the `h13`/`h33` hashes are Dave Hoskins' "Hash without
-Sine" (MIT); the blackbody colour fit follows Tanner Helland's
-approximation; the tone-mapping curve is Krzysztof Narkowicz's ACES fit.
-Clips are encoded with [Mediabunny](https://mediabunny.dev) (MPL-2.0); the
-interface uses React, Zustand, Radix, Phosphor icons and Tailwind (MIT) and
-the Inter typeface, loaded from Google Fonts. Papers and other references
-are cited in the documents that use them.
+Sine" (MIT), the blackbody colour fit follows Tanner Helland, and the tone
+curve is Krzysztof Narkowicz's ACES fit. Clips are encoded with
+[Mediabunny](https://mediabunny.dev) (MPL-2.0). The interface uses React,
+Zustand, Radix, Phosphor icons and Tailwind (MIT), and the Inter typeface
+from Google Fonts.

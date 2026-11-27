@@ -1,17 +1,35 @@
-import { CrosshairSimple, SlidersHorizontal } from '@phosphor-icons/react';
+import { CrosshairSimple, GithubLogo, SlidersHorizontal } from '@phosphor-icons/react';
 import { useSim, useVolatile } from '../state/store';
 import { engineRef } from './engineRef';
 
-export function TitleBlock(props: { mobile: boolean }) {
+/** Where the source of the running page is published. */
+export const SOURCE_URL = 'https://github.com/zeruic/astra';
+
+/* The title, and under it the way to the source: the project is open source
+   and the code is half of what it offers, so the link sits where people
+   look first. In portrait the label is short, because the Recenter button
+   appears at the top centre and would meet a long one. */
+export function TitleBlock(props: { mode: 'desktop' | 'portrait' | 'landscape' }) {
+  const mobile = props.mode !== 'desktop';
   return (
     <div
-      className="pointer-events-none absolute z-20 flex flex-col gap-0.5"
-      style={props.mobile
+      className="pointer-events-none absolute z-20 flex flex-col items-start gap-0.5"
+      style={mobile
         ? { left: 'calc(var(--sal) + 14px)', top: 'calc(var(--sat) + 12px)' }
         : { left: 'calc(var(--sal) + 18px)', top: 'calc(var(--sat) + 16px)' }}
     >
       <span className="text-[10.5px] uppercase tracking-[0.14em] text-accent-300">Geodesic ray tracer</span>
       <span className="text-[16px] font-medium tracking-tight">Black hole</span>
+      <a
+        href={SOURCE_URL}
+        target="_blank"
+        rel="noreferrer"
+        title="Astra is open source: the code is on GitHub"
+        className="glass-panel pointer-events-auto mt-2 flex items-center gap-1.5 rounded-full px-2.5 py-[5px] text-[11.5px] text-neutral-200 transition-colors hover:text-accent-200 pointer-coarse:px-3 pointer-coarse:py-[7px]"
+      >
+        <GithubLogo size={15} weight="fill" />
+        <span>{props.mode === 'portrait' ? 'GitHub' : 'Open source on GitHub'}</span>
+      </a>
     </div>
   );
 }
