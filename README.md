@@ -1,12 +1,19 @@
 # Astra
 
 <p align="center">
-  <a href="https://astra.zeruic.me"><img src="media/astra.gif" alt="A spinning black hole with a glowing, lensed accretion disk, rendered in real time" width="640"></a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/preview-dark.gif">
+    <source media="(prefers-color-scheme: light)" srcset="media/preview-light.gif">
+    <img src="media/preview-light.gif" alt="Astra running live in Safari on a foldable iPhone held sideways: a black hole with its glowing, lensed accretion disk" width="760">
+  </picture>
 </p>
 
 <p align="center">
-  <b>A black hole you can fly around, rendered in real time in your browser, on your laptop or your phone.</b><br>
-  <a href="https://astra.zeruic.me">astra.zeruic.me</a>
+  <b>A black hole you can fly around, rendered in real time in your browser, on your laptop or your phone.</b>
+</p>
+
+<p align="center">
+  <a href="https://astra.zeruic.me"><img src="media/hop-in.png" alt="Hop in: open Astra at astra.zeruic.me" width="281"></a>
 </p>
 
 ## Why this exists
@@ -137,4 +144,5 @@ Sine" (MIT), the blackbody colour fit follows Tanner Helland, and the tone
 curve is Krzysztof Narkowicz's ACES fit. Clips are encoded with
 [Mediabunny](https://mediabunny.dev) (MPL-2.0). The interface uses React,
 Zustand, Radix, Phosphor icons and Tailwind (MIT), and the Inter typeface
-from Google Fonts.
+from Google Fonts. The phone at the top is the iPhone Duo mockup from
+[free-mockup.com](https://www.free-mockup.com).
